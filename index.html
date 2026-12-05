@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Go Visual Guide — Interactive Architecture &amp; Core Concepts</title>
+  <meta name="description" content="An interactive, visual field guide to Go's core runtime, memory, concurrency, and standard library mechanics." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('go-visual-guide-theme');
+        var preferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', saved || preferred);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Subtle paper grain overlay -->
+  <svg class="paper-grain" aria-hidden="true" width="0" height="0">
+    <filter id="paper-noise">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" stitchTiles="stitch" />
+    </filter>
+  </svg>
+  <div class="grain-layer" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top Bar (54px) -->
+    <header class="topbar">
+      <div class="topbar__left">
+        <button id="mobile-menu-btn" class="tool mobile-menu-btn" type="button" aria-label="Open concept menu" aria-expanded="false" aria-controls="sidebar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+          <span class="mobile-menu-label">Index</span>
+        </button>
+
+        <a href="#top" class="brand" id="brand-home-link">
+          <span class="brand__badge" aria-hidden="true">go</span>
+          <span class="brand__name">Go Visual Guide</span>
+          <span class="brand__sub">Mental Models &amp; Runtime</span>
+        </a>
+      </div>
+
+      <div class="topbar__right">
+        <div id="topbar-track-switcher" class="track-switcher track-switcher--topbar" role="group" aria-label="Skill track">
+          <button type="button" class="track-btn is-active" data-track="All" aria-pressed="true">All</button>
+          <button type="button" class="track-btn" data-track="Core" aria-pressed="false">Core</button>
+          <button type="button" class="track-btn track-btn--adv" data-track="Advanced" aria-pressed="false">
+            <span>Advanced</span>
+            <span class="track-badge track-badge--adv">ADV</span>
+          </button>
+          <button type="button" class="track-btn track-btn--pro" data-track="Pro" aria-pressed="false">
+            <span>Pro Programmers</span>
+            <span class="track-badge track-badge--pro">PRO</span>
+          </button>
+          <button type="button" class="track-btn track-btn--dsa" data-track="DSA" aria-pressed="false">
+            <span>DSA</span>
+            <span class="track-badge track-badge--dsa">DSA</span>
+          </button>
+        </div>
+
+        <label class="topbar-search" for="search-input">
+          <svg class="topbar-search__icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="search-input" type="search" placeholder="Filter concepts..." autocomplete="off" aria-label="Search Go concepts" />
+          <button id="clear-search-btn" class="clear-search-btn" type="button" aria-label="Clear search" hidden>&times;</button>
+          <kbd class="kbd-chip" aria-hidden="true">/</kbd>
+        </label>
+
+        <button id="theme-toggle" class="tool theme-btn" type="button" aria-label="Toggle light/dark theme" title="Toggle light/dark theme">
+          <span id="theme-icon" class="theme-btn__icon" aria-hidden="true"></span>
+          <span id="theme-label" class="theme-btn__label">Dark</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- 3-Zone Workspace Body -->
+    <div class="app-body">
+      <!-- Left Sidebar: Category Tree, Filters & Progress -->
+      <aside id="sidebar" class="sidebar" aria-label="Concept navigation">
+        <div class="sidebar__head">
+          <div class="sidebar__head-row">
+            <div class="eyebrow">Curriculum Track</div>
+            <span id="track-summary-count" class="track-summary-count">0 concepts</span>
+          </div>
+          <div id="sidebar-track-switcher" class="track-switcher track-switcher--sidebar" role="group" aria-label="Filter by track">
+            <button type="button" class="track-btn is-active" data-track="All" aria-pressed="true">All</button>
+            <button type="button" class="track-btn" data-track="Core" aria-pressed="false">Core</button>
+            <button type="button" class="track-btn track-btn--adv" data-track="Advanced" aria-pressed="false">
+              <span>Advanced</span>
+              <span class="track-badge track-badge--adv">ADV</span>
+            </button>
+            <button type="button" class="track-btn track-btn--pro" data-track="Pro" aria-pressed="false">
+              <span>Pro Programmers</span>
+              <span class="track-badge track-badge--pro">PRO</span>
+            </button>
+            <button type="button" class="track-btn track-btn--dsa" data-track="DSA" aria-pressed="false">
+              <span>DSA</span>
+              <span class="track-badge track-badge--dsa">DSA</span>
+            </button>
+          </div>
+          <div id="category-filters" class="category-filters" role="group" aria-label="Filter by category"></div>
+        </div>
+
+        <nav id="concept-nav" class="concept-nav" aria-label="Go concepts"></nav>
+
+        <div class="sidebar__foot">
+          <div class="progress-card" aria-label="Reading progress">
+            <div class="progress-card__meta">
+              <span class="progress-card__label">Explored</span>
+              <span id="progress-count" class="progress-card__count">0 / 0</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar-track">
+              <div id="progress-bar-fill" class="progress-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+          <div class="shortcut-legend" aria-hidden="true">
+            <span><kbd>&larr;</kbd><kbd>&rarr;</kbd> step</span>
+            <span><kbd>Space</kbd> play</span>
+            <span><kbd>[</kbd><kbd>]</kbd> concept</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Editorial Sheet -->
+      <main id="main-content" class="sheet" tabindex="-1">
+        <div id="top" class="sheet__inner">
+          <!-- Concept Header -->
+          <header class="lesson-head">
+            <div class="lesson-head__top">
+              <div class="crumb">
+                <span id="concept-number" class="crumb__num">01</span>
+                <span id="concept-level-pill" class="level-pill level-pill--core">Core</span>
+                <span class="crumb__sep" aria-hidden="true">/</span>
+                <span id="concept-category-pill" class="tag tag--accent">Category</span>
+                <span class="crumb__sep" aria-hidden="true">&middot;</span>
+                <span id="concept-counter" class="crumb__pos">Concept 1 of 10</span>
+              </div>
+
+              <button id="mark-explored-btn" class="tool explored-btn" type="button" aria-pressed="false">
+                <span class="explored-btn__check" aria-hidden="true">&#10003;</span>
+                <span id="explored-btn-label">Mark explored</span>
+              </button>
+            </div>
+
+            <h1 id="concept-title" class="title">Loading Go Concepts...</h1>
+            <p id="concept-tagline" class="subtitle"></p>
+          </header>
+
+          <!-- Interactive Visual Diagram Stage -->
+          <section class="card stage" aria-labelledby="visual-stage-heading">
+            <div class="stage__head">
+              <div class="stage__meta">
+                <span id="visual-stage-heading" class="eyebrow">Visual Mental Model</span>
+                <span id="step-counter-badge" class="step-badge">Step 1 / 1</span>
+              </div>
+
+              <div class="stage__tools">
+                <button id="play-pause-btn" class="tool tool--play" type="button" aria-pressed="false" title="Play or pause auto-step (Space)">
+                  <span id="play-pause-icon" aria-hidden="true"></span>
+                  <span id="play-pause-label">Play</span>
+                </button>
+                <button id="prev-step-btn" class="btn-ghost" type="button" aria-label="Previous step">
+                  &larr; Prev
+                </button>
+                <button id="next-step-btn" class="btn-pop" type="button" aria-label="Next step">
+                  Next &rarr;
+                </button>
+              </div>
+            </div>
+
+            <div id="step-pills" class="step-pills" role="tablist" aria-label="Diagram step pills"></div>
+
+            <div class="diagram-canvas-wrap">
+              <div id="diagram-canvas" class="diagram-canvas" role="img" aria-live="polite"></div>
+            </div>
+
+            <div class="stage__caption">
+              <span id="step-label-inline" class="stage__step-tag"></span>
+              <p id="step-caption" class="stage__caption-text"></p>
+            </div>
+          </section>
+
+          <!-- Timeline Stepper -->
+          <section class="card timeline" aria-label="Diagram step timeline">
+            <div class="timeline__rail" aria-hidden="true">
+              <div id="timeline-fill" class="timeline__fill" style="width: 0%;"></div>
+            </div>
+            <div id="timeline-steps" class="timeline__steps"></div>
+          </section>
+
+          <!-- Editorial Explanation & Key Takeaways -->
+          <section class="guide-section" aria-label="Explanation and key takeaways">
+            <div id="explanation-blocks" class="guide-grid"></div>
+
+            <aside class="card takeaways-card" aria-labelledby="takeaways-heading">
+              <div class="takeaways-card__head">
+                <h2 id="takeaways-heading" class="eyebrow">Key Takeaways</h2>
+              </div>
+              <ul id="takeaways-list" class="takeaways-list"></ul>
+            </aside>
+          </section>
+
+          <!-- Bottom Concept Pagination -->
+          <footer class="lesson-footer" aria-label="Concept navigation">
+            <button id="prev-concept-btn" class="btn-ghost lesson-footer__btn" type="button">
+              <span class="lesson-footer__dir">&larr; Previous Concept</span>
+              <span id="prev-concept-title" class="lesson-footer__title">None</span>
+            </button>
+            <button id="next-concept-btn" class="btn-pop lesson-footer__btn lesson-footer__btn--next" type="button">
+              <span class="lesson-footer__dir">Next Concept &rarr;</span>
+              <span id="next-concept-title" class="lesson-footer__title">None</span>
+            </button>
+          </footer>
+        </div>
+      </main>
+
+      <!-- Right Rail: Monospace Go Code & Line Walkthrough -->
+      <aside class="rail" aria-label="Go code and walkthrough">
+        <div class="rail__inner">
+          <div class="card code-card">
+            <div class="code-card__toolbar">
+              <div class="code-card__file">
+                <span class="file-dot" aria-hidden="true"></span>
+                <span id="code-filename" class="code-filename">main.go</span>
+                <span class="tag tag--mono">go</span>
+              </div>
+              <div class="code-card__actions">
+                <button id="run-code-btn" class="tool run-btn" type="button" aria-expanded="false" aria-controls="code-output-console" hidden>
+                  <span aria-hidden="true">&#9654;</span>
+                  <span id="run-code-label">Run</span>
+                </button>
+                <button id="copy-code-btn" class="tool copy-btn" type="button" aria-label="Copy Go code">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span id="copy-code-label">Copy</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="code-scroll">
+              <div id="code-lines" class="code-lines" role="region" aria-label="Go source code"></div>
+            </div>
+
+            <div id="code-output-console" class="code-console" hidden>
+              <div class="code-console__head">
+                <div class="code-console__meta">
+                  <span class="console-badge">Verified go run output</span>
+                  <code id="console-cmd" class="console-cmd">go run main.go</code>
+                </div>
+                <div class="code-console__tools">
+                  <button id="copy-cmd-btn" class="tool tool--sm" type="button" aria-label="Copy go run command">Copy cmd</button>
+                  <button id="close-console-btn" class="tool tool--sm" type="button" aria-label="Collapse output console">Hide</button>
+                </div>
+              </div>
+              <pre id="console-stdout" class="console-stdout"></pre>
+            </div>
+          </div>
+
+          <div class="card walkthrough-card">
+            <div class="walkthrough-card__head">
+              <div>
+                <h2 class="eyebrow">Line Walkthrough</h2>
+                <p class="walkthrough-card__hint">Click or hover a callout to highlight lines.</p>
+              </div>
+              <button id="clear-highlight-btn" class="tool tool--sm" type="button" hidden>Clear</button>
+            </div>
+            <div id="walkthrough-list" class="walkthrough-list"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="concepts.js"></script>
+  <script src="concepts_pro.js"></script>
+  <script src="concepts_dsa.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1221 @@
+(function () {
+  'use strict';
+
+  var STORAGE_THEME = 'go-visual-guide-theme';
+  var STORAGE_EXPLORED = 'go-visual-guide-explored';
+  var STORAGE_CURRENT = 'go-visual-guide-current';
+  var STORAGE_LEVEL = 'go-visual-guide-level';
+  var AUTO_PLAY_MS = 2800;
+
+  var concepts = Array.isArray(window.GO_CONCEPTS) ? window.GO_CONCEPTS : [];
+
+  var VALID_TRACKS = new Set(['All', 'Core', 'Advanced', 'Pro', 'DSA']);
+
+  var state = {
+    currentId: concepts.length ? concepts[0].id : null,
+    stepIndex: 0,
+    playing: false,
+    playTimer: null,
+    search: '',
+    level: 'All',
+    category: 'All',
+    consoleOpen: false,
+    activeWalkthroughIdx: null,
+    highlightedLines: new Set(),
+    exploredIds: loadExplored(),
+    collapsedCategories: new Set()
+  };
+
+  function getConceptLevel(concept) {
+    if (!concept) return 'Core';
+    if (concept.level === 'Advanced' || concept.level === 'Pro' || concept.level === 'DSA') {
+      return concept.level;
+    }
+    return 'Core';
+  }
+
+  function getConceptsForLevel(level) {
+    if (!level || level === 'All') return concepts;
+    return concepts.filter(function (c) { return getConceptLevel(c) === level; });
+  }
+
+  // Restore last viewed concept or URL hash
+  function resolveInitialConcept() {
+    if (!concepts.length) return;
+    try {
+      var savedLevel = localStorage.getItem(STORAGE_LEVEL);
+      if (VALID_TRACKS.has(savedLevel)) {
+        state.level = savedLevel;
+      }
+    } catch (e) {}
+
+    var hashId = window.location.hash ? window.location.hash.replace(/^#/, '') : '';
+    if (hashId && concepts.some(function (c) { return c.id === hashId; })) {
+      state.currentId = hashId;
+      return;
+    }
+    try {
+      var savedId = localStorage.getItem(STORAGE_CURRENT);
+      if (savedId && concepts.some(function (c) { return c.id === savedId; })) {
+        state.currentId = savedId;
+      }
+    } catch (e) {}
+  }
+
+  function loadExplored() {
+    try {
+      var raw = localStorage.getItem(STORAGE_EXPLORED);
+      if (!raw) return new Set();
+      var parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed) : new Set();
+    } catch (e) {
+      return new Set();
+    }
+  }
+
+  function saveExplored() {
+    try {
+      localStorage.setItem(STORAGE_EXPLORED, JSON.stringify(Array.from(state.exploredIds)));
+    } catch (e) {}
+  }
+
+  function saveCurrentId(id) {
+    try {
+      localStorage.setItem(STORAGE_CURRENT, id);
+    } catch (e) {}
+  }
+
+  // DOM helpers
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getCategories() {
+    var seen = new Set();
+    var list = ['All'];
+    getConceptsForLevel(state.level).forEach(function (c) {
+      if (c.category && !seen.has(c.category)) {
+        seen.add(c.category);
+        list.push(c.category);
+      }
+    });
+    return list;
+  }
+
+  function getFilteredConcepts() {
+    var query = state.search.trim().toLowerCase();
+    return getConceptsForLevel(state.level).filter(function (c) {
+      var catOk = state.category === 'All' || c.category === state.category;
+      if (!catOk) return false;
+      if (!query) return true;
+      var haystack = [
+        c.number,
+        c.title,
+        c.category,
+        getConceptLevel(c),
+        c.tagline,
+        (c.explanation || []).map(function (e) { return e.heading + ' ' + e.body; }).join(' '),
+        (c.keyTakeaways || []).join(' ')
+      ].join(' ').toLowerCase();
+      return haystack.indexOf(query) !== -1;
+    });
+  }
+
+  function getTrackNavList() {
+    var scoped = getConceptsForLevel(state.level);
+    if (scoped.some(function (c) { return c.id === state.currentId; })) {
+      return scoped;
+    }
+    return concepts;
+  }
+
+  function getCurrentConcept() {
+    return concepts.find(function (c) { return c.id === state.currentId; }) || concepts[0] || null;
+  }
+
+  // =========================================================================
+  // Theme Toggle
+  // =========================================================================
+
+  function updateThemeUI() {
+    var theme = document.documentElement.getAttribute('data-theme') || 'light';
+    var isDark = theme === 'dark';
+    var iconEl = $('theme-icon');
+    var labelEl = $('theme-label');
+    var btnEl = $('theme-toggle');
+
+    if (iconEl) {
+      iconEl.innerHTML = isDark
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+    }
+    if (labelEl) {
+      labelEl.textContent = isDark ? 'Light' : 'Dark';
+    }
+    if (btnEl) {
+      btnEl.setAttribute('aria-pressed', String(isDark));
+    }
+  }
+
+  function toggleTheme() {
+    var current = document.documentElement.getAttribute('data-theme') || 'light';
+    var next = current === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem(STORAGE_THEME, next);
+    } catch (e) {}
+    updateThemeUI();
+  }
+
+  // =========================================================================
+  // Go Syntax Tokenizer (non-destructive, preserves whitespace & copyability)
+  // =========================================================================
+
+  var GO_KEYWORDS = new Set([
+    'break', 'case', 'chan', 'const', 'continue', 'default', 'defer',
+    'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import',
+    'interface', 'map', 'package', 'range', 'return', 'select', 'struct',
+    'switch', 'type', 'var'
+  ]);
+
+  var GO_TYPES_AND_CONSTS = new Set([
+    'any', 'bool', 'byte', 'comparable', 'complex64', 'complex128', 'error',
+    'float32', 'float64', 'int', 'int8', 'int16', 'int32', 'int64', 'rune',
+    'string', 'uint', 'uint8', 'uint16', 'uint32', 'uint64', 'uintptr',
+    'true', 'false', 'iota', 'nil'
+  ]);
+
+  var GO_BUILTINS = new Set([
+    'append', 'cap', 'clear', 'close', 'complex', 'copy', 'delete', 'imag',
+    'len', 'make', 'max', 'min', 'new', 'panic', 'print', 'println', 'real', 'recover'
+  ]);
+
+  function highlightGoLine(line, inBlockComment) {
+    var out = '';
+    var i = 0;
+    var n = line.length;
+
+    while (i < n) {
+      if (inBlockComment) {
+        var endIdx = line.indexOf('*/', i);
+        if (endIdx === -1) {
+          out += '<span class="tok-cmt">' + escapeHtml(line.slice(i)) + '</span>';
+          return { html: out, inBlockComment: true };
+        }
+        out += '<span class="tok-cmt">' + escapeHtml(line.slice(i, endIdx + 2)) + '</span>';
+        i = endIdx + 2;
+        inBlockComment = false;
+        continue;
+      }
+
+      // Line comment
+      if (line[i] === '/' && line[i + 1] === '/') {
+        out += '<span class="tok-cmt">' + escapeHtml(line.slice(i)) + '</span>';
+        break;
+      }
+
+      // Block comment start
+      if (line[i] === '/' && line[i + 1] === '*') {
+        var closeIdx = line.indexOf('*/', i + 2);
+        if (closeIdx === -1) {
+          out += '<span class="tok-cmt">' + escapeHtml(line.slice(i)) + '</span>';
+          return { html: out, inBlockComment: true };
+        }
+        out += '<span class="tok-cmt">' + escapeHtml(line.slice(i, closeIdx + 2)) + '</span>';
+        i = closeIdx + 2;
+        continue;
+      }
+
+      // Strings ("...", `...`, '...')
+      var ch = line[i];
+      if (ch === '"' || ch === '`' || ch === '\'') {
+        var quote = ch;
+        var j = i + 1;
+        while (j < n) {
+          if (quote !== '`' && line[j] === '\\') {
+            j += 2;
+            continue;
+          }
+          if (line[j] === quote) {
+            j++;
+            break;
+          }
+          j++;
+        }
+        out += '<span class="tok-str">' + escapeHtml(line.slice(i, j)) + '</span>';
+        i = j;
+        continue;
+      }
+
+      // Numbers
+      if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
+        var k = i;
+        while (k < n && /[0-9a-fA-FxXoObB._]/.test(line[k])) {
+          k++;
+        }
+        out += '<span class="tok-num">' + escapeHtml(line.slice(i, k)) + '</span>';
+        i = k;
+        continue;
+      }
+
+      // Identifiers / keywords
+      if (/[A-Za-z_]/.test(ch)) {
+        var m = i + 1;
+        while (m < n && /[A-Za-z0-9_]/.test(line[m])) {
+          m++;
+        }
+        var word = line.slice(i, m);
+        var nextNonSpace = line.slice(m).match(/^\s*(.)/);
+        var nextChar = nextNonSpace ? nextNonSpace[1] : '';
+
+        if (GO_KEYWORDS.has(word)) {
+          out += '<span class="tok-kw">' + escapeHtml(word) + '</span>';
+        } else if (GO_TYPES_AND_CONSTS.has(word)) {
+          out += '<span class="tok-type">' + escapeHtml(word) + '</span>';
+        } else if (GO_BUILTINS.has(word) || nextChar === '(') {
+          out += '<span class="tok-fn">' + escapeHtml(word) + '</span>';
+        } else if (nextChar === '.') {
+          out += '<span class="tok-pkg">' + escapeHtml(word) + '</span>';
+        } else {
+          out += escapeHtml(word);
+        }
+        i = m;
+        continue;
+      }
+
+      out += escapeHtml(ch);
+      i++;
+    }
+
+    return { html: out, inBlockComment: inBlockComment };
+  }
+
+  function highlightGoSource(source) {
+    var lines = String(source || '').replace(/\r\n/g, '\n').split('\n');
+    var inBlockComment = false;
+    return lines.map(function (line) {
+      var res = highlightGoLine(line, inBlockComment);
+      inBlockComment = res.inBlockComment;
+      return res.html || ' ';
+    });
+  }
+
+  // Parse walkthrough line specs cleanly ("1-4", "3", [1, 4], "5–8", "2, 4-6")
+  function parseLineSpec(spec) {
+    var set = new Set();
+    if (typeof spec === 'number' && !isNaN(spec)) {
+      set.add(spec);
+      return set;
+    }
+    if (Array.isArray(spec)) {
+      if (spec.length === 2 && typeof spec[0] === 'number' && typeof spec[1] === 'number' && spec[1] >= spec[0]) {
+        for (var r = spec[0]; r <= spec[1]; r++) set.add(r);
+      } else {
+        spec.forEach(function (v) {
+          var n = parseInt(v, 10);
+          if (!isNaN(n)) set.add(n);
+        });
+      }
+      return set;
+    }
+    var parts = String(spec || '').replace(/[–—]/g, '-').split(',');
+    parts.forEach(function (part) {
+      var trimmed = part.trim();
+      if (!trimmed) return;
+      var range = trimmed.match(/^(\d+)\s*-\s*(\d+)$/);
+      if (range) {
+        var start = parseInt(range[1], 10);
+        var end = parseInt(range[2], 10);
+        for (var idx = Math.min(start, end); idx <= Math.max(start, end); idx++) {
+          set.add(idx);
+        }
+      } else {
+        var single = parseInt(trimmed.replace(/^L/i, ''), 10);
+        if (!isNaN(single)) set.add(single);
+      }
+    });
+    return set;
+  }
+
+  function formatLineLabel(spec) {
+    if (typeof spec === 'number') return 'L' + spec;
+    if (Array.isArray(spec)) {
+      if (spec.length === 2) return 'L' + spec[0] + '–' + spec[1];
+      return 'L' + spec.join(',');
+    }
+    var s = String(spec || '').trim();
+    if (!s) return 'Line';
+    return /^L/i.test(s) ? s : 'L' + s.replace(/-/g, '–');
+  }
+
+  // =========================================================================
+  // Auto-play Controls
+  // =========================================================================
+
+  function stopPlayback() {
+    if (state.playTimer) {
+      clearInterval(state.playTimer);
+      state.playTimer = null;
+    }
+    state.playing = false;
+    updatePlayButton();
+  }
+
+  function startPlayback() {
+    var concept = getCurrentConcept();
+    if (!concept || !concept.visual || !concept.visual.steps || concept.visual.steps.length <= 1) return;
+    stopPlayback();
+    state.playing = true;
+    updatePlayButton();
+    state.playTimer = setInterval(function () {
+      var c = getCurrentConcept();
+      var total = c && c.visual && c.visual.steps ? c.visual.steps.length : 0;
+      if (total <= 1) {
+        stopPlayback();
+        return;
+      }
+      state.stepIndex = (state.stepIndex + 1) % total;
+      renderStage();
+    }, AUTO_PLAY_MS);
+  }
+
+  function togglePlayback() {
+    if (state.playing) {
+      stopPlayback();
+    } else {
+      startPlayback();
+    }
+  }
+
+  function updatePlayButton() {
+    var btn = $('play-pause-btn');
+    var icon = $('play-pause-icon');
+    var label = $('play-pause-label');
+    if (!btn || !icon || !label) return;
+
+    btn.classList.toggle('is-on', state.playing);
+    btn.setAttribute('aria-pressed', String(state.playing));
+    label.textContent = state.playing ? 'Pause' : 'Play';
+    icon.innerHTML = state.playing
+      ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>'
+      : '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+  }
+
+  // =========================================================================
+  // Render Sidebar, Category Filters, Progress
+  // =========================================================================
+
+  function renderTrackSwitchers() {
+    var buttons = document.querySelectorAll('.track-btn[data-track]');
+    buttons.forEach(function (btn) {
+      var track = btn.getAttribute('data-track');
+      var active = track === state.level;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    var countEl = $('track-summary-count');
+    if (countEl) {
+      var scoped = getConceptsForLevel(state.level);
+      countEl.textContent = scoped.length + (scoped.length === 1 ? ' concept' : ' concepts');
+    }
+  }
+
+  function setTrack(level) {
+    if (!VALID_TRACKS.has(level)) return;
+    state.level = level;
+    try {
+      localStorage.setItem(STORAGE_LEVEL, level);
+    } catch (e) {}
+
+    var validCategories = getCategories();
+    if (validCategories.indexOf(state.category) === -1) {
+      state.category = 'All';
+    }
+
+    var current = getCurrentConcept();
+    var scoped = getConceptsForLevel(state.level);
+    if (current && scoped.length && !scoped.some(function (c) { return c.id === current.id; })) {
+      var filtered = getFilteredConcepts();
+      var target = filtered[0] || scoped[0];
+      if (target) {
+        selectConcept(target.id);
+      }
+    }
+
+    renderTrackSwitchers();
+    renderCategoryFilters();
+    renderSidebarNav();
+    renderProgress();
+    renderConcept();
+  }
+
+  function renderCategoryFilters() {
+    var container = $('category-filters');
+    if (!container) return;
+    var categories = getCategories();
+    if (categories.indexOf(state.category) === -1) {
+      state.category = 'All';
+    }
+    container.innerHTML = '';
+
+    categories.forEach(function (cat) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cat-pill' + (state.category === cat ? ' is-active' : '');
+      btn.textContent = cat;
+      btn.addEventListener('click', function () {
+        state.category = cat;
+        renderCategoryFilters();
+        renderSidebarNav();
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function renderCategoryGroups(nav, list, folderOffset) {
+    var groups = [];
+    var groupMap = new Map();
+    list.forEach(function (c) {
+      var cat = c.category || 'Core Go';
+      if (!groupMap.has(cat)) {
+        var entry = { category: cat, items: [] };
+        groupMap.set(cat, entry);
+        groups.push(entry);
+      }
+      groupMap.get(cat).items.push(c);
+    });
+
+    groups.forEach(function (group, groupIdx) {
+      var section = document.createElement('section');
+      section.className = 'mod-group';
+
+      var isCollapsed = state.collapsedCategories.has(group.category) && !state.search.trim();
+
+      var headBtn = document.createElement('button');
+      headBtn.type = 'button';
+      headBtn.className = 'mod__head';
+      headBtn.setAttribute('aria-expanded', String(!isCollapsed));
+      headBtn.innerHTML =
+        '<span class="mod__title-wrap">' +
+          '<span class="mod__folder mod__folder--' + ((groupIdx + folderOffset) % 5) + '">' + (isCollapsed ? '+' : '▾') + '</span>' +
+          '<span class="mod__name">' + escapeHtml(group.category) + '</span>' +
+        '</span>' +
+        '<span class="mod__count">' + group.items.length + '</span>';
+
+      headBtn.addEventListener('click', function () {
+        if (state.collapsedCategories.has(group.category)) {
+          state.collapsedCategories.delete(group.category);
+        } else {
+          state.collapsedCategories.add(group.category);
+        }
+        renderSidebarNav();
+      });
+
+      section.appendChild(headBtn);
+
+      if (!isCollapsed) {
+        var listEl = document.createElement('div');
+        listEl.className = 'mod__list';
+
+        group.items.forEach(function (concept) {
+          var isCurrent = concept.id === state.currentId;
+          var isExplored = state.exploredIds.has(concept.id);
+          var level = getConceptLevel(concept);
+          var badgeHtml = '';
+          if (level === 'Advanced') {
+            badgeHtml = '<span class="track-item-pill">ADV</span>';
+          } else if (level === 'Pro') {
+            badgeHtml = '<span class="track-item-pill track-item-pill--pro">PRO</span>';
+          } else if (level === 'DSA') {
+            badgeHtml = '<span class="track-item-pill track-item-pill--dsa">DSA</span>';
+          }
+
+          var itemBtn = document.createElement('button');
+          itemBtn.type = 'button';
+          itemBtn.className = 'lesson-item' + (isCurrent ? ' is-current' : '') + (isExplored ? ' is-explored' : '');
+          itemBtn.setAttribute('data-concept-id', concept.id);
+          if (isCurrent) itemBtn.setAttribute('aria-current', 'page');
+
+          itemBtn.innerHTML =
+            '<span class="lesson-item__main">' +
+              '<span class="lesson-item__num">' + escapeHtml(concept.number) + '</span>' +
+              '<span class="lesson-item__title">' + escapeHtml(concept.title) + badgeHtml + '</span>' +
+            '</span>' +
+            '<span class="lesson-item__check" aria-hidden="true">' + (isExplored ? '✓' : '') + '</span>';
+
+          itemBtn.addEventListener('click', function () {
+            selectConcept(concept.id);
+            closeMobileSidebar();
+          });
+
+          listEl.appendChild(itemBtn);
+        });
+
+        section.appendChild(listEl);
+      }
+
+      nav.appendChild(section);
+    });
+  }
+
+  function renderSidebarNav() {
+    var nav = $('concept-nav');
+    if (!nav) return;
+
+    var filtered = getFilteredConcepts();
+    nav.innerHTML = '';
+
+    if (!filtered.length) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-search';
+      empty.textContent = 'No concepts match your filter.';
+      nav.appendChild(empty);
+      return;
+    }
+
+    if (state.level === 'All') {
+      var coreItems = filtered.filter(function (c) { return getConceptLevel(c) === 'Core'; });
+      var advItems = filtered.filter(function (c) { return getConceptLevel(c) === 'Advanced'; });
+      var proItems = filtered.filter(function (c) { return getConceptLevel(c) === 'Pro'; });
+      var dsaItems = filtered.filter(function (c) { return getConceptLevel(c) === 'DSA'; });
+
+      if (coreItems.length) {
+        var coreHead = document.createElement('div');
+        coreHead.className = 'track-section-head';
+        coreHead.innerHTML = '<span class="track-section-head__title">Core Track</span><span class="mod__count">' + coreItems.length + '</span>';
+        nav.appendChild(coreHead);
+        renderCategoryGroups(nav, coreItems, 0);
+      }
+
+      if (advItems.length) {
+        var advHead = document.createElement('div');
+        advHead.className = 'track-section-head track-section-head--adv';
+        advHead.innerHTML = '<span class="track-section-head__title">Advanced &middot; Principal</span><span class="track-badge track-badge--adv">ADV</span>';
+        nav.appendChild(advHead);
+        renderCategoryGroups(nav, advItems, 1);
+      }
+
+      if (proItems.length) {
+        var proHead = document.createElement('div');
+        proHead.className = 'track-section-head track-section-head--pro';
+        proHead.innerHTML = '<span class="track-section-head__title">Pro Programmers</span><span class="track-badge track-badge--pro">PRO</span>';
+        nav.appendChild(proHead);
+        renderCategoryGroups(nav, proItems, 2);
+      }
+
+      if (dsaItems.length) {
+        var dsaHead = document.createElement('div');
+        dsaHead.className = 'track-section-head track-section-head--dsa';
+        dsaHead.innerHTML = '<span class="track-section-head__title">DSA &middot; Algorithms</span><span class="track-badge track-badge--dsa">DSA</span>';
+        nav.appendChild(dsaHead);
+        renderCategoryGroups(nav, dsaItems, 3);
+      }
+      return;
+    }
+
+    var offsetMap = { Core: 0, Advanced: 1, Pro: 2, DSA: 3 };
+    renderCategoryGroups(nav, filtered, offsetMap[state.level] || 0);
+  }
+
+  function renderProgress() {
+    var scoped = getConceptsForLevel(state.level);
+    var total = scoped.length;
+    var count = 0;
+    scoped.forEach(function (c) {
+      if (state.exploredIds.has(c.id)) count++;
+    });
+
+    var pct = total ? Math.round((count / total) * 100) : 0;
+    var countEl = $('progress-count');
+    var fillEl = $('progress-bar-fill');
+    var trackEl = $('progress-bar-track');
+
+    if (countEl) {
+      if (state.level === 'All') {
+        countEl.textContent = count + ' / ' + total;
+      } else {
+        countEl.textContent = count + ' / ' + total + ' (' + state.level + ')';
+      }
+    }
+    if (fillEl) fillEl.style.width = pct + '%';
+    if (trackEl) trackEl.setAttribute('aria-valuenow', String(pct));
+  }
+
+  // =========================================================================
+  // Render Center Stage & Timeline
+  // =========================================================================
+
+  function renderStage() {
+    var concept = getCurrentConcept();
+    if (!concept) return;
+
+    var steps = (concept.visual && Array.isArray(concept.visual.steps)) ? concept.visual.steps : [];
+    if (!steps.length) return;
+
+    if (state.stepIndex < 0) state.stepIndex = 0;
+    if (state.stepIndex >= steps.length) state.stepIndex = steps.length - 1;
+
+    var step = steps[state.stepIndex];
+
+    $('step-counter-badge').textContent = 'Step ' + (state.stepIndex + 1) + ' / ' + steps.length;
+    $('prev-step-btn').disabled = state.stepIndex === 0;
+    $('next-step-btn').disabled = state.stepIndex === steps.length - 1;
+
+    // Step pills
+    var pillsEl = $('step-pills');
+    pillsEl.innerHTML = '';
+    steps.forEach(function (s, idx) {
+      var pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'step-pill' + (idx === state.stepIndex ? ' is-active' : '');
+      pill.setAttribute('role', 'tab');
+      pill.setAttribute('aria-selected', String(idx === state.stepIndex));
+      pill.innerHTML = '<span class="step-pill__idx">' + (idx + 1) + '.</span><span>' + escapeHtml(s.label || ('Step ' + (idx + 1))) + '</span>';
+      pill.addEventListener('click', function () {
+        stopPlayback();
+        state.stepIndex = idx;
+        renderStage();
+      });
+      pillsEl.appendChild(pill);
+    });
+
+    // Diagram SVG
+    var canvas = $('diagram-canvas');
+    canvas.innerHTML = step.svg || '';
+    canvas.setAttribute('aria-label', (concept.title || '') + ' — ' + (step.label || '') + ': ' + (step.caption || ''));
+    // Trigger subtle fade animation
+    canvas.style.animation = 'none';
+    void canvas.offsetWidth;
+    canvas.style.animation = '';
+
+    // Caption
+    $('step-label-inline').textContent = step.label || ('Step ' + (state.stepIndex + 1));
+    $('step-caption').innerHTML = formatRichText(step.caption || '');
+
+    // Timeline stepper
+    var pct = steps.length > 1 ? (state.stepIndex / (steps.length - 1)) * 100 : 100;
+    $('timeline-fill').style.width = pct + '%';
+
+    var timelineSteps = $('timeline-steps');
+    timelineSteps.innerHTML = '';
+    steps.forEach(function (s, idx) {
+      var item = document.createElement('button');
+      item.type = 'button';
+      var cls = 'timeline__item';
+      if (idx < state.stepIndex) cls += ' is-done';
+      if (idx === state.stepIndex) cls += ' is-current';
+      item.className = cls;
+      item.innerHTML =
+        '<span class="timeline__dot">' + (idx < state.stepIndex ? '✓' : (idx + 1)) + '</span>' +
+        '<span class="timeline__label">' + escapeHtml(s.label || ('Step ' + (idx + 1))) + '</span>';
+      item.addEventListener('click', function () {
+        stopPlayback();
+        state.stepIndex = idx;
+        renderStage();
+      });
+      timelineSteps.appendChild(item);
+    });
+
+    updatePlayButton();
+  }
+
+  // =========================================================================
+  // Render Code & Line Walkthrough
+  // =========================================================================
+
+  function renderCodeAndWalkthrough() {
+    var concept = getCurrentConcept();
+    if (!concept || !concept.code) return;
+
+    $('code-filename').textContent = concept.code.filename || 'main.go';
+
+    var highlightedHtmlLines = highlightGoSource(concept.code.source || '');
+    var codeLinesEl = $('code-lines');
+    codeLinesEl.innerHTML = '';
+
+    highlightedHtmlLines.forEach(function (htmlLine, idx) {
+      var lineNum = idx + 1;
+      var row = document.createElement('div');
+      row.className = 'code-line' + (state.highlightedLines.has(lineNum) ? ' is-highlighted' : '');
+      row.setAttribute('data-line', String(lineNum));
+
+      var ln = document.createElement('span');
+      ln.className = 'code-ln';
+      ln.textContent = String(lineNum);
+
+      var src = document.createElement('span');
+      src.className = 'code-src';
+      src.innerHTML = htmlLine;
+
+      row.appendChild(ln);
+      row.appendChild(src);
+      codeLinesEl.appendChild(row);
+    });
+
+    // Walkthrough list
+    var walkList = $('walkthrough-list');
+    walkList.innerHTML = '';
+    var walkthrough = Array.isArray(concept.code.walkthrough) ? concept.code.walkthrough : [];
+
+    walkthrough.forEach(function (item, idx) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'walk-item' + (state.activeWalkthroughIdx === idx ? ' is-active' : '');
+      btn.innerHTML =
+        '<span class="walk-item__lines">' + escapeHtml(formatLineLabel(item.lines)) + '</span>' +
+        '<span class="walk-item__note">' + formatRichText(item.note || '') + '</span>';
+
+      btn.addEventListener('click', function () {
+        if (state.activeWalkthroughIdx === idx) {
+          clearLineHighlight();
+        } else {
+          state.activeWalkthroughIdx = idx;
+          state.highlightedLines = parseLineSpec(item.lines);
+          applyLineHighlight(true);
+        }
+      });
+
+      btn.addEventListener('mouseenter', function () {
+        if (state.activeWalkthroughIdx === null) {
+          state.highlightedLines = parseLineSpec(item.lines);
+          applyLineHighlight(false);
+        }
+      });
+
+      btn.addEventListener('mouseleave', function () {
+        if (state.activeWalkthroughIdx === null) {
+          state.highlightedLines = new Set();
+          applyLineHighlight(false);
+        }
+      });
+
+      walkList.appendChild(btn);
+    });
+
+    $('clear-highlight-btn').hidden = state.activeWalkthroughIdx === null;
+    renderCodeConsole();
+  }
+
+  function renderCodeConsole() {
+    var concept = getCurrentConcept();
+    var runBtn = $('run-code-btn');
+    var consoleEl = $('code-output-console');
+    var cmdEl = $('console-cmd');
+    var stdoutEl = $('console-stdout');
+    if (!runBtn || !consoleEl || !cmdEl || !stdoutEl) return;
+
+    var expected = concept && concept.code && typeof concept.code.expectedOutput === 'string'
+      ? concept.code.expectedOutput
+      : '';
+    var hasOutput = expected.length > 0;
+    var filename = (concept && concept.code && concept.code.filename) ? concept.code.filename : 'main.go';
+
+    runBtn.hidden = !hasOutput;
+    if (!hasOutput) {
+      state.consoleOpen = false;
+      consoleEl.hidden = true;
+      runBtn.classList.remove('is-on');
+      runBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+
+    cmdEl.textContent = 'go run ' + filename;
+    stdoutEl.textContent = expected;
+    consoleEl.hidden = !state.consoleOpen;
+    runBtn.classList.toggle('is-on', state.consoleOpen);
+    runBtn.setAttribute('aria-expanded', String(state.consoleOpen));
+  }
+
+  function applyLineHighlight(scrollIntoView) {
+    var rows = document.querySelectorAll('#code-lines .code-line');
+    var firstMatch = null;
+    rows.forEach(function (row) {
+      var ln = parseInt(row.getAttribute('data-line'), 10);
+      var active = state.highlightedLines.has(ln);
+      row.classList.toggle('is-highlighted', active);
+      if (active && !firstMatch) firstMatch = row;
+    });
+
+    var walkItems = document.querySelectorAll('#walkthrough-list .walk-item');
+    walkItems.forEach(function (item, idx) {
+      item.classList.toggle('is-active', idx === state.activeWalkthroughIdx);
+    });
+
+    $('clear-highlight-btn').hidden = state.activeWalkthroughIdx === null;
+
+    if (scrollIntoView && firstMatch) {
+      firstMatch.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function clearLineHighlight() {
+    state.activeWalkthroughIdx = null;
+    state.highlightedLines = new Set();
+    applyLineHighlight(false);
+  }
+
+  function copyTextWithFeedback(text, btn, labelEl, defaultLabel) {
+    if (!text) return;
+    function markCopied() {
+      if (btn) btn.classList.add('is-copied');
+      if (labelEl) labelEl.textContent = 'Copied!';
+      setTimeout(function () {
+        if (btn) btn.classList.remove('is-copied');
+        if (labelEl) labelEl.textContent = defaultLabel;
+      }, 1500);
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(markCopied).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+
+    function fallbackCopy() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        markCopied();
+      } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  }
+
+  function copyCurrentCode() {
+    var concept = getCurrentConcept();
+    if (!concept || !concept.code || !concept.code.source) return;
+    copyTextWithFeedback(concept.code.source, $('copy-code-btn'), $('copy-code-label'), 'Copy');
+  }
+
+  function copyConsoleCmd() {
+    var concept = getCurrentConcept();
+    var filename = (concept && concept.code && concept.code.filename) ? concept.code.filename : 'main.go';
+    var btn = $('copy-cmd-btn');
+    copyTextWithFeedback('go run ' + filename, btn, btn, 'Copy cmd');
+  }
+
+  // =========================================================================
+  // Render Full Concept View
+  // =========================================================================
+
+  function renderConcept() {
+    var concept = getCurrentConcept();
+    if (!concept) return;
+
+    var navList = getTrackNavList();
+    var idx = navList.findIndex(function (c) { return c.id === concept.id; });
+    var level = getConceptLevel(concept);
+    var levelConfig = {
+      Core: { label: 'Core', cls: 'level-pill--core' },
+      Advanced: { label: 'ADV · Principal', cls: 'level-pill--adv' },
+      Pro: { label: 'PRO · Pro Programmers', cls: 'level-pill--pro' },
+      DSA: { label: 'DSA · Algorithms', cls: 'level-pill--dsa' }
+    };
+    var cfg = levelConfig[level] || levelConfig.Core;
+
+    $('concept-number').textContent = concept.number || String(idx + 1).padStart(2, '0');
+    var levelPill = $('concept-level-pill');
+    if (levelPill) {
+      levelPill.textContent = cfg.label;
+      levelPill.className = 'level-pill ' + cfg.cls;
+    }
+    $('concept-category-pill').textContent = concept.category || 'Go';
+    $('concept-counter').textContent = 'Concept ' + (idx + 1) + ' of ' + navList.length;
+    $('concept-title').textContent = concept.title || '';
+    $('concept-tagline').textContent = concept.tagline || '';
+
+    // Explored button state
+    var isExplored = state.exploredIds.has(concept.id);
+    var exploredBtn = $('mark-explored-btn');
+    exploredBtn.classList.toggle('is-explored', isExplored);
+    exploredBtn.setAttribute('aria-pressed', String(isExplored));
+    $('explored-btn-label').textContent = isExplored ? 'Explored' : 'Mark explored';
+
+    // Explanation blocks
+    var expEl = $('explanation-blocks');
+    expEl.innerHTML = '';
+    (concept.explanation || []).forEach(function (block) {
+      var card = document.createElement('article');
+      card.className = 'card guide-card';
+
+      var h = document.createElement('h2');
+      h.className = 'guide-card__title';
+      h.innerHTML = formatRichText(block.heading || '');
+
+      var p = document.createElement('p');
+      p.className = 'guide-card__body';
+      p.innerHTML = formatRichText(block.body || '');
+
+      card.appendChild(h);
+      card.appendChild(p);
+      expEl.appendChild(card);
+    });
+
+    // Key takeaways
+    var tkList = $('takeaways-list');
+    tkList.innerHTML = '';
+    (concept.keyTakeaways || []).forEach(function (tk) {
+      var li = document.createElement('li');
+      li.innerHTML = '<span class="takeaway-check" aria-hidden="true">✓</span><span>' + formatRichText(tk) + '</span>';
+      tkList.appendChild(li);
+    });
+
+    // Prev/Next Concept footer
+    var prevConcept = idx > 0 ? navList[idx - 1] : null;
+    var nextConcept = idx < navList.length - 1 ? navList[idx + 1] : null;
+
+    var prevBtn = $('prev-concept-btn');
+    var nextBtn = $('next-concept-btn');
+
+    prevBtn.disabled = !prevConcept;
+    $('prev-concept-title').textContent = prevConcept ? (prevConcept.number + ' · ' + prevConcept.title) : 'Start of guide';
+
+    nextBtn.disabled = !nextConcept;
+    $('next-concept-title').textContent = nextConcept ? (nextConcept.number + ' · ' + nextConcept.title) : 'End of guide';
+
+    renderStage();
+    renderCodeAndWalkthrough();
+    renderSidebarNav();
+    renderProgress();
+  }
+
+  function formatRichText(text) {
+    var escaped = escapeHtml(text);
+    var placeholders = [];
+    escaped = escaped.replace(/`([^`]+)`/g, function (_, code) {
+      var idx = placeholders.length;
+      placeholders.push('<code>' + code + '</code>');
+      return '\u0000CODE' + idx + '\u0000';
+    });
+    escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    escaped = escaped.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    escaped = escaped.replace(/\u0000CODE(\d+)\u0000/g, function (_, idx) {
+      return placeholders[Number(idx)];
+    });
+    return escaped;
+  }
+
+  function selectConcept(id) {
+    if (!id || id === state.currentId) return;
+    stopPlayback();
+    state.currentId = id;
+    state.stepIndex = 0;
+    state.consoleOpen = false;
+    state.activeWalkthroughIdx = null;
+    state.highlightedLines = new Set();
+    saveCurrentId(id);
+
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', '#' + id);
+    }
+
+    var sheet = $('main-content');
+    if (sheet) sheet.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    renderConcept();
+  }
+
+  // =========================================================================
+  // Mobile Drawer
+  // =========================================================================
+
+  function openMobileSidebar() {
+    $('sidebar').classList.add('is-open');
+    $('sidebar-backdrop').hidden = false;
+    $('mobile-menu-btn').setAttribute('aria-expanded', 'true');
+  }
+
+  function closeMobileSidebar() {
+    $('sidebar').classList.remove('is-open');
+    $('sidebar-backdrop').hidden = true;
+    $('mobile-menu-btn').setAttribute('aria-expanded', 'false');
+  }
+
+  // =========================================================================
+  // Event Wiring & Keyboard Shortcuts
+  // =========================================================================
+
+  function bindEvents() {
+    $('theme-toggle').addEventListener('click', toggleTheme);
+    $('mobile-menu-btn').addEventListener('click', function () {
+      if ($('sidebar').classList.contains('is-open')) {
+        closeMobileSidebar();
+      } else {
+        openMobileSidebar();
+      }
+    });
+    $('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
+
+    var searchInput = $('search-input');
+    var clearSearchBtn = $('clear-search-btn');
+
+    searchInput.addEventListener('input', function () {
+      state.search = searchInput.value;
+      clearSearchBtn.hidden = !state.search;
+      renderSidebarNav();
+    });
+
+    clearSearchBtn.addEventListener('click', function () {
+      searchInput.value = '';
+      state.search = '';
+      clearSearchBtn.hidden = true;
+      renderSidebarNav();
+      searchInput.focus();
+    });
+
+    $('mark-explored-btn').addEventListener('click', function () {
+      var concept = getCurrentConcept();
+      if (!concept) return;
+      if (state.exploredIds.has(concept.id)) {
+        state.exploredIds.delete(concept.id);
+      } else {
+        state.exploredIds.add(concept.id);
+      }
+      saveExplored();
+      renderConcept();
+    });
+
+    $('prev-step-btn').addEventListener('click', function () {
+      stopPlayback();
+      if (state.stepIndex > 0) {
+        state.stepIndex--;
+        renderStage();
+      }
+    });
+
+    $('next-step-btn').addEventListener('click', function () {
+      stopPlayback();
+      var concept = getCurrentConcept();
+      var total = concept && concept.visual && concept.visual.steps ? concept.visual.steps.length : 0;
+      if (state.stepIndex < total - 1) {
+        state.stepIndex++;
+        renderStage();
+      }
+    });
+
+    $('play-pause-btn').addEventListener('click', togglePlayback);
+    $('copy-code-btn').addEventListener('click', copyCurrentCode);
+    $('run-code-btn').addEventListener('click', function () {
+      state.consoleOpen = !state.consoleOpen;
+      renderCodeConsole();
+    });
+    $('close-console-btn').addEventListener('click', function () {
+      state.consoleOpen = false;
+      renderCodeConsole();
+    });
+    $('copy-cmd-btn').addEventListener('click', copyConsoleCmd);
+    $('clear-highlight-btn').addEventListener('click', clearLineHighlight);
+
+    document.querySelectorAll('.track-btn[data-track]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setTrack(btn.getAttribute('data-track'));
+      });
+    });
+
+    $('prev-concept-btn').addEventListener('click', function () {
+      var navList = getTrackNavList();
+      var idx = navList.findIndex(function (c) { return c.id === state.currentId; });
+      if (idx > 0) selectConcept(navList[idx - 1].id);
+    });
+
+    $('next-concept-btn').addEventListener('click', function () {
+      var navList = getTrackNavList();
+      var idx = navList.findIndex(function (c) { return c.id === state.currentId; });
+      if (idx >= 0 && idx < navList.length - 1) selectConcept(navList[idx + 1].id);
+    });
+
+    // Global keyboard shortcuts
+    document.addEventListener('keydown', function (e) {
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      var isInput = tag === 'input' || tag === 'textarea';
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+        return;
+      }
+
+      if (e.key === '/' && !isInput) {
+        e.preventDefault();
+        searchInput.focus();
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        closeMobileSidebar();
+        if (document.activeElement === searchInput) {
+          searchInput.blur();
+        }
+        return;
+      }
+
+      if (isInput) return;
+
+      var concept = getCurrentConcept();
+      var steps = (concept && concept.visual && concept.visual.steps) ? concept.visual.steps : [];
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stopPlayback();
+        if (state.stepIndex > 0) {
+          state.stepIndex--;
+          renderStage();
+        }
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stopPlayback();
+        if (state.stepIndex < steps.length - 1) {
+          state.stepIndex++;
+          renderStage();
+        }
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        togglePlayback();
+      } else if (e.key === '[') {
+        var prevList = getTrackNavList();
+        var prevIdx = prevList.findIndex(function (c) { return c.id === state.currentId; });
+        if (prevIdx > 0) selectConcept(prevList[prevIdx - 1].id);
+      } else if (e.key === ']') {
+        var nextList = getTrackNavList();
+        var nextIdx = nextList.findIndex(function (c) { return c.id === state.currentId; });
+        if (nextIdx >= 0 && nextIdx < nextList.length - 1) selectConcept(nextList[nextIdx + 1].id);
+      }
+    });
+  }
+
+  // =========================================================================
+  // Boot
+  // =========================================================================
+
+  function init() {
+    resolveInitialConcept();
+    updateThemeUI();
+    renderTrackSwitchers();
+    renderCategoryFilters();
+    renderConcept();
+    bindEvents();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
