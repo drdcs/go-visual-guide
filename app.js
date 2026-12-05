@@ -20,7 +20,7 @@
 
   var concepts = Array.isArray(window.GO_CONCEPTS) ? window.GO_CONCEPTS : [];
 
-  var VALID_TRACKS = new Set(['All', 'Core', 'Advanced', 'Pro', 'DSA']);
+  var VALID_TRACKS = new Set(['All', 'Core', 'Advanced', 'Pro', 'DSA', 'Project']);
 
   var state = {
     currentId: concepts.length ? concepts[0].id : null,
@@ -31,6 +31,8 @@
     level: 'All',
     category: 'All',
     consoleOpen: false,
+    activeFilePath: null,
+    collapsedExplorerFolders: new Set(),
     activeWalkthroughIdx: null,
     highlightedLines: new Set(),
     exploredIds: loadExplored(),
@@ -41,7 +43,7 @@
 
   function getConceptLevel(concept) {
     if (!concept) return 'Core';
-    if (concept.level === 'Advanced' || concept.level === 'Pro' || concept.level === 'DSA') {
+    if (concept.level === 'Advanced' || concept.level === 'Pro' || concept.level === 'DSA' || concept.level === 'Project') {
       return concept.level;
     }
     return 'Core';
@@ -321,6 +323,31 @@
     });
   }
 
+  function highlightGoModSource(source) {
+    var lines = String(source || '').replace(/\r\n/g, '\n').split('\n');
+    return lines.map(function (line) {
+      if (!line) return ' ';
+      var commentIdx = line.indexOf('//');
+      var codePart = commentIdx === -1 ? line : line.slice(0, commentIdx);
+      var cmtPart = commentIdx === -1 ? '' : line.slice(commentIdx);
+      var html = escapeHtml(codePart).replace(/\b(module|go|require|replace|exclude|retract)\b/g, '<span class="tok-kw">$1</span>');
+      html = html.replace(/\b(v\d+\.\d+\.\d+(?:[-+][^\s]+)?|\d+\.\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
+      if (cmtPart) {
+        html += '<span class="tok-cmt">' + escapeHtml(cmtPart) + '</span>';
+      }
+      return html || ' ';
+    });
+  }
+
+  function highlightSourceByFilename(filename, source) {
+    var lower = String(filename || '').toLowerCase();
+    if (lower.endsWith('.go')) return highlightGoSource(source);
+    if (lower === 'go.mod' || lower.endsWith('/go.mod')) return highlightGoModSource(source);
+    return String(source || '').replace(/\r\n/g, '\n').split('\n').map(function (l) {
+      return escapeHtml(l) || ' ';
+    });
+  }
+
   // Parse walkthrough line specs cleanly ("1-4", "3", [1, 4], "5–8", "2, 4-6")
   function parseLineSpec(spec) {
     var set = new Set();
@@ -550,6 +577,8 @@
             badgeHtml = '<span class="track-item-pill track-item-pill--pro">PRO</span>';
           } else if (level === 'DSA') {
             badgeHtml = '<span class="track-item-pill track-item-pill--dsa">DSA</span>';
+          } else if (level === 'Project') {
+            badgeHtml = '<span class="track-item-pill track-item-pill--proj">PROJ</span>';
           }
 
           var itemBtn = document.createElement('button');
@@ -600,6 +629,7 @@
       var advItems = filtered.filter(function (c) { return getConceptLevel(c) === 'Advanced'; });
       var proItems = filtered.filter(function (c) { return getConceptLevel(c) === 'Pro'; });
       var dsaItems = filtered.filter(function (c) { return getConceptLevel(c) === 'DSA'; });
+      var projItems = filtered.filter(function (c) { return getConceptLevel(c) === 'Project'; });
 
       if (coreItems.length) {
         var coreHead = document.createElement('div');
@@ -632,10 +662,18 @@
         nav.appendChild(dsaHead);
         renderCategoryGroups(nav, dsaItems, 3);
       }
+
+      if (projItems.length) {
+        var projHead = document.createElement('div');
+        projHead.className = 'track-section-head track-section-head--proj';
+        projHead.innerHTML = '<span class="track-section-head__title">Projects &middot; Multi-File</span><span class="track-badge track-badge--proj">PROJ</span>';
+        nav.appendChild(projHead);
+        renderCategoryGroups(nav, projItems, 4);
+      }
       return;
     }
 
-    var offsetMap = { Core: 0, Advanced: 1, Pro: 2, DSA: 3 };
+    var offsetMap = { Core: 0, Advanced: 1, Pro: 2, DSA: 3, Project: 4 };
     renderCategoryGroups(nav, filtered, offsetMap[state.level] || 0);
   }
 
@@ -742,16 +780,201 @@
   }
 
   // =========================================================================
-  // Render Code & Line Walkthrough
+  // Render Code, IDE Package Explorer & Line Walkthrough
   // =========================================================================
+
+  function getActiveCodeContext(concept) {
+    var codeObj = (concept && concept.code) ? concept.code : {};
+    var files = (concept && Array.isArray(concept.projectFiles) && concept.projectFiles.length)
+      ? concept.projectFiles
+      : null;
+
+    if (!files) {
+      return {
+        isProject: false,
+        files: [],
+        activeFile: null,
+        filename: codeObj.filename || 'main.go',
+        source: codeObj.source || '',
+        walkthrough: Array.isArray(codeObj.walkthrough) ? codeObj.walkthrough : [],
+        packageName: '',
+        role: ''
+      };
+    }
+
+    var chosen = null;
+    if (state.activeFilePath) {
+      chosen = files.find(function (f) { return f.path === state.activeFilePath; });
+    }
+    if (!chosen && codeObj.filename) {
+      chosen = files.find(function (f) { return f.path === codeObj.filename; });
+    }
+    if (!chosen) {
+      chosen = files.find(function (f) { return String(f.path || '').endsWith('.go'); }) || files[0];
+    }
+    state.activeFilePath = chosen.path;
+
+    return {
+      isProject: true,
+      files: files,
+      activeFile: chosen,
+      filename: chosen.path || 'main.go',
+      source: chosen.source || '',
+      walkthrough: Array.isArray(chosen.walkthrough) ? chosen.walkthrough : [],
+      packageName: chosen.packageName || '',
+      role: chosen.role || ''
+    };
+  }
+
+  function buildExplorerTree(files) {
+    var root = { dirs: new Map(), files: [] };
+    files.forEach(function (file) {
+      var parts = String(file.path || '').split('/').filter(Boolean);
+      var node = root;
+      for (var i = 0; i < parts.length - 1; i++) {
+        var dirName = parts[i];
+        if (!node.dirs.has(dirName)) {
+          node.dirs.set(dirName, {
+            name: dirName,
+            path: parts.slice(0, i + 1).join('/'),
+            dirs: new Map(),
+            files: []
+          });
+        }
+        node = node.dirs.get(dirName);
+      }
+      node.files.push({
+        name: parts.length ? parts[parts.length - 1] : file.path,
+        file: file
+      });
+    });
+    return root;
+  }
+
+  function renderExplorerNode(container, node, activePath) {
+    var dirEntries = Array.from(node.dirs.values()).sort(function (a, b) {
+      return a.name.localeCompare(b.name);
+    });
+    var fileEntries = node.files.slice().sort(function (a, b) {
+      return a.name.localeCompare(b.name);
+    });
+
+    dirEntries.forEach(function (dir) {
+      var group = document.createElement('div');
+      group.className = 'ide-folder-group';
+
+      var isCollapsed = state.collapsedExplorerFolders.has(dir.path);
+
+      var folderBtn = document.createElement('button');
+      folderBtn.type = 'button';
+      folderBtn.className = 'ide-folder-btn';
+      folderBtn.setAttribute('aria-expanded', String(!isCollapsed));
+      folderBtn.innerHTML =
+        '<span class="ide-folder-chevron" aria-hidden="true">' + (isCollapsed ? '▸' : '▾') + '</span>' +
+        '<span>' + escapeHtml(dir.name) + '/</span>';
+
+      folderBtn.addEventListener('click', function () {
+        if (state.collapsedExplorerFolders.has(dir.path)) {
+          state.collapsedExplorerFolders.delete(dir.path);
+        } else {
+          state.collapsedExplorerFolders.add(dir.path);
+        }
+        renderCodeAndWalkthrough();
+      });
+
+      group.appendChild(folderBtn);
+
+      if (!isCollapsed) {
+        var children = document.createElement('div');
+        children.className = 'ide-folder-children';
+        renderExplorerNode(children, dir, activePath);
+        group.appendChild(children);
+      }
+
+      container.appendChild(group);
+    });
+
+    fileEntries.forEach(function (entry) {
+      var f = entry.file;
+      var isActive = f.path === activePath;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ide-file-btn' + (isActive ? ' is-active' : '');
+      btn.setAttribute('role', 'treeitem');
+      btn.setAttribute('aria-selected', String(isActive));
+      btn.setAttribute('data-file-path', f.path);
+      if (f.role) btn.title = f.role;
+
+      var pkgLabel = f.packageName ? f.packageName : (entry.name === 'go.mod' ? 'mod' : 'file');
+
+      btn.innerHTML =
+        '<span class="ide-file-btn__left">' +
+          '<span class="ide-file-icon" aria-hidden="true">' + (entry.name.endsWith('.go') ? '◇' : '▪') + '</span>' +
+          '<span class="ide-file-name">' + escapeHtml(entry.name) + '</span>' +
+        '</span>' +
+        '<span class="ide-pkg-tag">' + escapeHtml(pkgLabel) + '</span>';
+
+      btn.addEventListener('click', function () {
+        if (state.activeFilePath === f.path) return;
+        state.activeFilePath = f.path;
+        state.activeWalkthroughIdx = null;
+        state.highlightedLines = new Set();
+        renderCodeAndWalkthrough();
+      });
+
+      container.appendChild(btn);
+    });
+  }
+
+  function renderProjectExplorer(ctx) {
+    var explorerEl = $('project-explorer');
+    var treeEl = $('project-tree');
+    var countEl = $('project-file-count');
+    var roleBarEl = $('code-role-bar');
+    var rolePkgEl = $('code-role-pkg');
+    var roleTextEl = $('code-role-text');
+    if (!explorerEl || !treeEl) return;
+
+    if (!ctx.isProject) {
+      explorerEl.hidden = true;
+      treeEl.innerHTML = '';
+      if (roleBarEl) roleBarEl.hidden = true;
+      return;
+    }
+
+    explorerEl.hidden = false;
+    if (countEl) {
+      countEl.textContent = ctx.files.length + (ctx.files.length === 1 ? ' file' : ' files');
+    }
+    treeEl.innerHTML = '';
+    var tree = buildExplorerTree(ctx.files);
+    renderExplorerNode(treeEl, tree, ctx.filename);
+
+    if (roleBarEl && rolePkgEl && roleTextEl) {
+      var hasRole = Boolean(ctx.role || ctx.packageName);
+      roleBarEl.hidden = !hasRole;
+      if (hasRole) {
+        rolePkgEl.textContent = ctx.packageName ? ('pkg ' + ctx.packageName) : 'module';
+        roleTextEl.textContent = ctx.role || '';
+      }
+    }
+  }
 
   function renderCodeAndWalkthrough() {
     var concept = getCurrentConcept();
     if (!concept || !concept.code) return;
 
-    $('code-filename').textContent = concept.code.filename || 'main.go';
+    var ctx = getActiveCodeContext(concept);
+    renderProjectExplorer(ctx);
 
-    var highlightedHtmlLines = highlightGoSource(concept.code.source || '');
+    $('code-filename').textContent = ctx.filename;
+    var langBadge = $('code-lang-badge');
+    if (langBadge) {
+      var lowerName = String(ctx.filename || '').toLowerCase();
+      langBadge.textContent = lowerName.endsWith('.go') ? 'go' : (lowerName.endsWith('go.mod') ? 'mod' : 'txt');
+    }
+
+    var highlightedHtmlLines = highlightSourceByFilename(ctx.filename, ctx.source);
     var codeLinesEl = $('code-lines');
     codeLinesEl.innerHTML = '';
 
@@ -777,7 +1000,7 @@
     // Walkthrough list
     var walkList = $('walkthrough-list');
     walkList.innerHTML = '';
-    var walkthrough = Array.isArray(concept.code.walkthrough) ? concept.code.walkthrough : [];
+    var walkthrough = ctx.walkthrough;
 
     walkthrough.forEach(function (item, idx) {
       var btn = document.createElement('button');
@@ -818,6 +1041,14 @@
     renderCodeConsole();
   }
 
+  function getRunCommand(concept) {
+    if (concept && concept.code && concept.code.runCommand) {
+      return concept.code.runCommand;
+    }
+    var filename = (concept && concept.code && concept.code.filename) ? concept.code.filename : 'main.go';
+    return 'go run ' + filename;
+  }
+
   function renderCodeConsole() {
     var concept = getCurrentConcept();
     var runBtn = $('run-code-btn');
@@ -830,7 +1061,6 @@
       ? concept.code.expectedOutput
       : '';
     var hasOutput = expected.length > 0;
-    var filename = (concept && concept.code && concept.code.filename) ? concept.code.filename : 'main.go';
 
     runBtn.hidden = !hasOutput;
     if (!hasOutput) {
@@ -841,7 +1071,7 @@
       return;
     }
 
-    cmdEl.textContent = 'go run ' + filename;
+    cmdEl.textContent = getRunCommand(concept);
     stdoutEl.textContent = expected;
     consoleEl.hidden = !state.consoleOpen;
     runBtn.classList.toggle('is-on', state.consoleOpen);
@@ -911,15 +1141,16 @@
 
   function copyCurrentCode() {
     var concept = getCurrentConcept();
-    if (!concept || !concept.code || !concept.code.source) return;
-    copyTextWithFeedback(concept.code.source, $('copy-code-btn'), $('copy-code-label'), 'Copy');
+    if (!concept || !concept.code) return;
+    var ctx = getActiveCodeContext(concept);
+    if (!ctx.source) return;
+    copyTextWithFeedback(ctx.source, $('copy-code-btn'), $('copy-code-label'), 'Copy');
   }
 
   function copyConsoleCmd() {
     var concept = getCurrentConcept();
-    var filename = (concept && concept.code && concept.code.filename) ? concept.code.filename : 'main.go';
     var btn = $('copy-cmd-btn');
-    copyTextWithFeedback('go run ' + filename, btn, btn, 'Copy cmd');
+    copyTextWithFeedback(getRunCommand(concept), btn, btn, 'Copy cmd');
   }
 
   // =========================================================================
@@ -937,7 +1168,8 @@
       Core: { label: 'Core', cls: 'level-pill--core' },
       Advanced: { label: 'ADV · Principal', cls: 'level-pill--adv' },
       Pro: { label: 'PRO · Pro Programmers', cls: 'level-pill--pro' },
-      DSA: { label: 'DSA · Algorithms', cls: 'level-pill--dsa' }
+      DSA: { label: 'DSA · Algorithms', cls: 'level-pill--dsa' },
+      Project: { label: 'PROJ · Multi-File Go', cls: 'level-pill--proj' }
     };
     var cfg = levelConfig[level] || levelConfig.Core;
 
@@ -1029,6 +1261,8 @@
     state.currentId = id;
     state.stepIndex = 0;
     state.consoleOpen = false;
+    state.activeFilePath = null;
+    state.collapsedExplorerFolders = new Set();
     state.activeWalkthroughIdx = null;
     state.highlightedLines = new Set();
     saveCurrentId(id);

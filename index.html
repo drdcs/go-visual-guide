@@ -64,6 +64,10 @@
             <span>DSA</span>
             <span class="track-badge track-badge--dsa">DSA</span>
           </button>
+          <button type="button" class="track-btn track-btn--proj" data-track="Project" aria-pressed="false">
+            <span>Projects</span>
+            <span class="track-badge track-badge--proj">PROJ</span>
+          </button>
         </div>
 
         <label class="topbar-search" for="search-input">
@@ -108,6 +112,10 @@
             <button type="button" class="track-btn track-btn--dsa" data-track="DSA" aria-pressed="false">
               <span>DSA</span>
               <span class="track-badge track-badge--dsa">DSA</span>
+            </button>
+            <button type="button" class="track-btn track-btn--proj" data-track="Project" aria-pressed="false">
+              <span>Projects</span>
+              <span class="track-badge track-badge--proj">PROJ</span>
             </button>
           </div>
           <div id="category-filters" class="category-filters" role="group" aria-label="Filter by category"></div>
@@ -234,18 +242,26 @@
       <aside id="right-rail" class="rail" aria-label="Go code and walkthrough">
         <div class="rail__inner">
           <div class="card code-card">
+            <div id="project-explorer" class="ide-explorer" hidden>
+              <div class="ide-explorer__head">
+                <span class="eyebrow">Package Explorer</span>
+                <span id="project-file-count" class="ide-explorer__count">0 files</span>
+              </div>
+              <div id="project-tree" class="ide-tree" role="tree" aria-label="Project files"></div>
+            </div>
+
             <div class="code-card__toolbar">
               <div class="code-card__file">
                 <span class="file-dot" aria-hidden="true"></span>
                 <span id="code-filename" class="code-filename">main.go</span>
-                <span class="tag tag--mono">go</span>
+                <span id="code-lang-badge" class="tag tag--mono">go</span>
               </div>
               <div class="code-card__actions">
                 <button id="run-code-btn" class="tool run-btn" type="button" aria-expanded="false" aria-controls="code-output-console" hidden>
                   <span aria-hidden="true">&#9654;</span>
                   <span id="run-code-label">Run</span>
                 </button>
-                <button id="copy-code-btn" class="tool copy-btn" type="button" aria-label="Copy Go code">
+                <button id="copy-code-btn" class="tool copy-btn" type="button" aria-label="Copy active file code">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -253,6 +269,11 @@
                   <span id="copy-code-label">Copy</span>
                 </button>
               </div>
+            </div>
+
+            <div id="code-role-bar" class="code-role-bar" hidden>
+              <span id="code-role-pkg" class="ide-pkg-tag">pkg main</span>
+              <span id="code-role-text" class="code-role-text"></span>
             </div>
 
             <div class="code-scroll">
@@ -292,6 +313,7 @@
   <script src="concepts.js"></script>
   <script src="concepts_pro.js"></script>
   <script src="concepts_dsa.js"></script>
+  <script src="concepts_projects.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
