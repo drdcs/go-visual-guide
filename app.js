@@ -5,7 +5,18 @@
   var STORAGE_EXPLORED = 'go-visual-guide-explored';
   var STORAGE_CURRENT = 'go-visual-guide-current';
   var STORAGE_LEVEL = 'go-visual-guide-level';
+  var STORAGE_SIDEBAR_W = 'go-visual-guide-sidebar-w';
+  var STORAGE_RAIL_W = 'go-visual-guide-rail-w';
   var AUTO_PLAY_MS = 2800;
+
+  var DEFAULT_SIDEBAR_W = 280;
+  var MIN_SIDEBAR_W = 220;
+  var MAX_SIDEBAR_W = 440;
+  var DEFAULT_RAIL_W = 440;
+  var MIN_RAIL_W = 300;
+  var MAX_RAIL_W = 700;
+  var MIN_SHEET_W = 320;
+  var RESIZERS_TOTAL_W = 12;
 
   var concepts = Array.isArray(window.GO_CONCEPTS) ? window.GO_CONCEPTS : [];
 
@@ -23,7 +34,9 @@
     activeWalkthroughIdx: null,
     highlightedLines: new Set(),
     exploredIds: loadExplored(),
-    collapsedCategories: new Set()
+    collapsedCategories: new Set(),
+    sidebarWidth: DEFAULT_SIDEBAR_W,
+    railWidth: DEFAULT_RAIL_W
   };
 
   function getConceptLevel(concept) {
@@ -1032,6 +1045,182 @@
   }
 
   // =========================================================================
+  // Resizable 3-Panel Desktop Layout
+  // =========================================================================
+
+  function clampNumber(val, min, max) {
+    return Math.min(Math.max(val, min), max);
+  }
+
+  function getMaxPanelsBudget() {
+    var body = $('app-body');
+    if (!body || window.innerWidth < 1280) return null;
+    return body.clientWidth - MIN_SHEET_W - RESIZERS_TOTAL_W;
+  }
+
+  function clampPanelWidths(sidebarW, railW, priority) {
+    var s = clampNumber(Math.round(sidebarW), MIN_SIDEBAR_W, MAX_SIDEBAR_W);
+    var r = clampNumber(Math.round(railW), MIN_RAIL_W, MAX_RAIL_W);
+    var budget = getMaxPanelsBudget();
+
+    if (budget !== null && s + r > budget) {
+      if (priority === 'sidebar') {
+        s = clampNumber(s, MIN_SIDEBAR_W, Math.min(MAX_SIDEBAR_W, budget - MIN_RAIL_W));
+        r = clampNumber(budget - s, MIN_RAIL_W, MAX_RAIL_W);
+      } else if (priority === 'rail') {
+        r = clampNumber(r, MIN_RAIL_W, Math.min(MAX_RAIL_W, budget - MIN_SIDEBAR_W));
+        s = clampNumber(budget - r, MIN_SIDEBAR_W, MAX_SIDEBAR_W);
+      } else {
+        r = clampNumber(budget - s, MIN_RAIL_W, MAX_RAIL_W);
+        if (s + r > budget) {
+          s = clampNumber(budget - r, MIN_SIDEBAR_W, MAX_SIDEBAR_W);
+        }
+      }
+    }
+    return { sidebar: s, rail: r };
+  }
+
+  function applyPanelWidths(sidebarW, railW, persist, priority) {
+    var clamped = clampPanelWidths(sidebarW, railW, priority);
+    state.sidebarWidth = clamped.sidebar;
+    state.railWidth = clamped.rail;
+
+    var root = document.documentElement;
+    root.style.setProperty('--sidebar-w', clamped.sidebar + 'px');
+    root.style.setProperty('--rail-w', clamped.rail + 'px');
+
+    var leftHandle = $('resizer-left');
+    var rightHandle = $('resizer-right');
+    var budget = getMaxPanelsBudget();
+
+    if (leftHandle) {
+      var maxLeft = budget !== null ? Math.min(MAX_SIDEBAR_W, Math.max(MIN_SIDEBAR_W, budget - clamped.rail)) : MAX_SIDEBAR_W;
+      leftHandle.setAttribute('aria-valuemax', String(Math.round(maxLeft)));
+      leftHandle.setAttribute('aria-valuenow', String(clamped.sidebar));
+    }
+    if (rightHandle) {
+      var maxRight = budget !== null ? Math.min(MAX_RAIL_W, Math.max(MIN_RAIL_W, budget - clamped.sidebar)) : MAX_RAIL_W;
+      rightHandle.setAttribute('aria-valuemax', String(Math.round(maxRight)));
+      rightHandle.setAttribute('aria-valuenow', String(clamped.rail));
+    }
+
+    if (persist) {
+      try {
+        localStorage.setItem(STORAGE_SIDEBAR_W, String(clamped.sidebar));
+        localStorage.setItem(STORAGE_RAIL_W, String(clamped.rail));
+      } catch (e) {}
+    }
+  }
+
+  function initPanelResizers() {
+    var savedSidebar = DEFAULT_SIDEBAR_W;
+    var savedRail = DEFAULT_RAIL_W;
+    try {
+      var sw = parseInt(localStorage.getItem(STORAGE_SIDEBAR_W), 10);
+      var rw = parseInt(localStorage.getItem(STORAGE_RAIL_W), 10);
+      if (!isNaN(sw)) savedSidebar = sw;
+      if (!isNaN(rw)) savedRail = rw;
+    } catch (e) {}
+
+    applyPanelWidths(savedSidebar, savedRail, false);
+
+    var leftHandle = $('resizer-left');
+    var rightHandle = $('resizer-right');
+
+    function attachDrag(handle, side) {
+      if (!handle) return;
+
+      handle.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || window.innerWidth < 1280) return;
+        e.preventDefault();
+        var startX = e.clientX;
+        var startSidebar = state.sidebarWidth;
+        var startRail = state.railWidth;
+
+        handle.classList.add('is-dragging');
+        document.body.classList.add('is-resizing');
+        if (handle.setPointerCapture) {
+          try {
+            handle.setPointerCapture(e.pointerId);
+          } catch (err) {}
+        }
+
+        function onMove(ev) {
+          var dx = ev.clientX - startX;
+          if (side === 'left') {
+            applyPanelWidths(startSidebar + dx, startRail, false, 'sidebar');
+          } else {
+            applyPanelWidths(startSidebar, startRail - dx, false, 'rail');
+          }
+        }
+
+        function onEnd(ev) {
+          handle.classList.remove('is-dragging');
+          document.body.classList.remove('is-resizing');
+          if (handle.releasePointerCapture) {
+            try {
+              handle.releasePointerCapture(ev.pointerId);
+            } catch (err) {}
+          }
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onEnd);
+          window.removeEventListener('pointercancel', onEnd);
+          applyPanelWidths(state.sidebarWidth, state.railWidth, true, side === 'left' ? 'sidebar' : 'rail');
+        }
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+      });
+
+      handle.addEventListener('dblclick', function () {
+        if (side === 'left') {
+          applyPanelWidths(DEFAULT_SIDEBAR_W, state.railWidth, true, 'sidebar');
+        } else {
+          applyPanelWidths(state.sidebarWidth, DEFAULT_RAIL_W, true, 'rail');
+        }
+      });
+
+      handle.addEventListener('keydown', function (e) {
+        if (window.innerWidth < 1280) return;
+        var step = e.shiftKey ? 48 : 16;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (side === 'left') {
+            applyPanelWidths(state.sidebarWidth - step, state.railWidth, true, 'sidebar');
+          } else {
+            applyPanelWidths(state.sidebarWidth, state.railWidth + step, true, 'rail');
+          }
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (side === 'left') {
+            applyPanelWidths(state.sidebarWidth + step, state.railWidth, true, 'sidebar');
+          } else {
+            applyPanelWidths(state.sidebarWidth, state.railWidth - step, true, 'rail');
+          }
+        } else if (e.key === 'Enter' || e.key === 'Home') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (side === 'left') {
+            applyPanelWidths(DEFAULT_SIDEBAR_W, state.railWidth, true, 'sidebar');
+          } else {
+            applyPanelWidths(state.sidebarWidth, DEFAULT_RAIL_W, true, 'rail');
+          }
+        }
+      });
+    }
+
+    attachDrag(leftHandle, 'left');
+    attachDrag(rightHandle, 'right');
+
+    window.addEventListener('resize', function () {
+      applyPanelWidths(state.sidebarWidth, state.railWidth, false);
+    });
+  }
+
+  // =========================================================================
   // Mobile Drawer
   // =========================================================================
 
@@ -1142,8 +1331,10 @@
 
     // Global keyboard shortcuts
     document.addEventListener('keydown', function (e) {
-      var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      var targetEl = e.target;
+      var tag = (targetEl && targetEl.tagName) ? targetEl.tagName.toLowerCase() : '';
       var isInput = tag === 'input' || tag === 'textarea';
+      var isResizer = targetEl && targetEl.classList && targetEl.classList.contains('panel-resizer');
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -1166,7 +1357,7 @@
         return;
       }
 
-      if (isInput) return;
+      if (isInput || isResizer) return;
 
       var concept = getCurrentConcept();
       var steps = (concept && concept.visual && concept.visual.steps) ? concept.visual.steps : [];
@@ -1207,6 +1398,7 @@
   function init() {
     resolveInitialConcept();
     updateThemeUI();
+    initPanelResizers();
     renderTrackSwitchers();
     renderCategoryFilters();
     renderConcept();

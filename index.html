@@ -86,7 +86,7 @@
     <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 
     <!-- 3-Zone Workspace Body -->
-    <div class="app-body">
+    <div id="app-body" class="app-body">
       <!-- Left Sidebar: Category Tree, Filters & Progress -->
       <aside id="sidebar" class="sidebar" aria-label="Concept navigation">
         <div class="sidebar__head">
@@ -132,6 +132,8 @@
           </div>
         </div>
       </aside>
+
+      <div id="resizer-left" class="panel-resizer" role="separator" aria-orientation="vertical" aria-label="Resize left navigation sidebar" aria-controls="sidebar" aria-valuemin="220" aria-valuemax="440" aria-valuenow="280" tabindex="0" title="Drag to resize sidebar (double-click to reset)"></div>
 
       <!-- Center Editorial Sheet -->
       <main id="main-content" class="sheet" tabindex="-1">
@@ -226,8 +228,10 @@
         </div>
       </main>
 
+      <div id="resizer-right" class="panel-resizer" role="separator" aria-orientation="vertical" aria-label="Resize code panel" aria-controls="right-rail" aria-valuemin="300" aria-valuemax="700" aria-valuenow="440" tabindex="0" title="Drag to resize code panel (double-click to reset)"></div>
+
       <!-- Right Rail: Monospace Go Code & Line Walkthrough -->
-      <aside class="rail" aria-label="Go code and walkthrough">
+      <aside id="right-rail" class="rail" aria-label="Go code and walkthrough">
         <div class="rail__inner">
           <div class="card code-card">
             <div class="code-card__toolbar">

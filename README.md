@@ -4,6 +4,7 @@ An interactive, visual field guide to Go's core runtime, memory model, concurren
 
 ## Features
 
+- **Resizable 3-Zone Desktop Layout**: Drag the vertical dividers between the left index, center visual sheet, and right code rail (with `localStorage` persistence, `ArrowLeft`/`ArrowRight` keyboard resizing on focused dividers, and double-click to reset to default widths).
 - **4 Curated Tracks**: Switch between `All`, `Core`, `Advanced` (`ADV`), `Pro Programmers` (`PRO`), and `DSA` (`DSA`) in the topbar or sidebar with dynamic category filtering and track badges.
 - **Editorial 3-Zone Layout**: Category-grouped concept index with live search and exploration progress tracking on the left, interactive diagram stage and explanations in the center, and monospace Go source code with line-by-line walkthroughs on the right.
 - **Interactive Visual Stepper**: Step-by-step SVG diagrams for each concept with Prev/Next controls, clickable step pills, timeline progress rail, and Play/Pause auto-stepping.

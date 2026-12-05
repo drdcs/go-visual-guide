@@ -50,6 +50,8 @@
   --radius-card: 12px;
   --radius-sheet: 14px;
   --topbar-h: 54px;
+  --sidebar-w: 280px;
+  --rail-w: 440px;
 }
 
 [data-theme="dark"] {
@@ -424,9 +426,73 @@ a {
 .app-body {
   flex: 1;
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) 440px;
+  grid-template-columns: var(--sidebar-w, 280px) 6px minmax(0, 1fr) 6px var(--rail-w, 440px);
   height: calc(100vh - var(--topbar-h));
   overflow: hidden;
+}
+
+body.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.panel-resizer {
+  position: relative;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--paper-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 15;
+  transition: background-color 120ms ease;
+}
+
+.panel-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+  transition: background-color 120ms ease, width 120ms ease;
+}
+
+.panel-resizer::after {
+  content: "";
+  position: relative;
+  width: 4px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.panel-resizer:hover,
+.panel-resizer:focus-visible,
+.panel-resizer.is-dragging {
+  background: var(--green-tile);
+  outline: none;
+}
+
+.panel-resizer:hover::before,
+.panel-resizer:focus-visible::before,
+.panel-resizer.is-dragging::before {
+  background: var(--ink-2);
+}
+
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after,
+.panel-resizer.is-dragging::after {
+  background: var(--green-2);
+  border-color: var(--ink);
+  transform: scaleY(1.15);
 }
 
 /* Left Sidebar */
@@ -434,9 +500,9 @@ a {
   display: flex;
   flex-direction: column;
   background: var(--paper-2);
-  border-right: 1px solid var(--line);
   height: 100%;
   overflow: hidden;
+  min-width: 0;
 }
 
 .sidebar__head {
@@ -1392,8 +1458,8 @@ a {
   height: 100%;
   overflow-y: auto;
   background: var(--paper-2);
-  border-left: 1px solid var(--line);
   padding: 16px;
+  min-width: 0;
 }
 
 .rail__inner {
@@ -1680,10 +1746,15 @@ a {
     overflow: visible;
   }
 
+  .panel-resizer {
+    display: none;
+  }
+
   .sidebar {
     position: sticky;
     top: var(--topbar-h);
     height: calc(100vh - var(--topbar-h));
+    border-right: 1px solid var(--line);
   }
 
   .sheet {
